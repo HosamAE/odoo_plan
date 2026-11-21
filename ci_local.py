@@ -94,21 +94,40 @@ def _git_bash():
 
 
 def _static_steps(ci_yml, version):
-    """The `run:` steps of the `checks` job, read with the project's venv.
+    """The `run:` steps of the `checks` job, and where that job checks Odoo out, read with the project's venv.
 
     PyYAML is in every Odoo venv but not necessarily in the python that runs
     this tool (VS Code starts it with whatever `python` its PATH finds).
+
+    A step may check `odoo/odoo` out (sparse, in a folder of the runner) for a later step to read; the second
+    value lists those folders, so that run_static can point the later steps at the Odoo source of this machine.
     """
     py = fs(f"{WIN_ROOT}/odoo{version}/venv/Scripts/python.exe")
     code = ("import json, sys, yaml\n"
             "d = yaml.safe_load(open(sys.argv[1], encoding='utf-8'))\n"
             "job = (d.get('jobs') or {}).get('checks') or {}\n"
-            "print(json.dumps([[st.get('name') or 'step', st['run']] for st in job.get('steps', []) if 'run' in st]))")
+            "steps = job.get('steps', [])\n"
+            "odoo = [(st.get('with') or {}).get('path') for st in steps\n"
+            "        if str(st.get('uses', '')).startswith('actions/checkout')\n"
+            "        and (st.get('with') or {}).get('repository') == 'odoo/odoo' and (st.get('with') or {}).get('path')]\n"
+            "print(json.dumps({'steps': [[st.get('name') or 'step', st['run']] for st in steps if 'run' in st],\n"
+            "                  'odoo': odoo}))")
     res = subprocess.run([py if os.path.isfile(py) else sys.executable, "-c", code, ci_yml],
                          capture_output=True, text=True, encoding="utf-8")
     if res.returncode:
         raise SystemExit("could not read ci.yml:\n" + res.stderr.strip())
-    return [tuple(step) for step in json.loads(res.stdout)]
+    data = json.loads(res.stdout)
+    return [tuple(step) for step in data["steps"]], data["odoo"]
+
+
+def _use_local_odoo(script, folders, version):
+    """In a step's script, the folder the CI checks Odoo out into becomes this machine's Odoo source."""
+    source = f"{WIN_ROOT}/odoo{version}/odoo".replace("\\", "/")
+    if not os.path.isdir(fs(source)):
+        return script
+    for folder in folders:
+        script = re.sub(r"(?<![\w./-])" + re.escape(folder) + r"(?![\w./-])", source, script)
+    return script
 
 
 def run_static(repo, version, base):
@@ -128,7 +147,8 @@ def run_static(repo, version, base):
     env["PYTHONIOENCODING"] = "utf-8"
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     ok = True
-    for name, script in _static_steps(ci_yml, version):
+    steps, odoo_folders = _static_steps(ci_yml, version)
+    for name, script in steps:
         if "steps.base.outputs.ref" not in script and "${{" in script:
             if "github.event_name" in script or "GITHUB_OUTPUT" in script:
                 continue  # the step that works out the base ref: done here instead
@@ -136,6 +156,7 @@ def run_static(repo, version, base):
             _event(type="step", phase="static", name=name, status="skip")
             continue
         script = script.replace("${{ steps.base.outputs.ref }}", base)
+        script = _use_local_odoo(script, odoo_folders, version)
         _event(type="step", phase="static", name=name, status="running")
         started = time.time()
         res = subprocess.run([bash, "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env,
