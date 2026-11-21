@@ -4,8 +4,9 @@
 For one addon, or every addon under a folder (a project):
   ERROR    __manifest__.py missing or unreadable
   ERROR    a file the manifest lists does not exist
-  ERROR    a new concrete model (a `_name` that extends nothing) has no row in ir.model.access.csv
-  WARNING  ir.model.access.csv exists but the manifest does not load it
+  ERROR    a new concrete model (a `_name` that extends nothing) has no row in the access file
+           (security/ir.access.csv from Odoo 20, security/ir.model.access.csv before)
+  WARNING  an access file exists but the manifest does not load it
   WARNING  the manifest version does not start with the Odoo version (e.g. 19.0.)
 
 Abstract and transient models and `_name` + `_inherit` extensions need no access row, so an addon that
@@ -17,6 +18,10 @@ import os
 import sys
 
 SKIP_DIRS = {"tests", "static", "__pycache__", "node_modules", ".git"}
+
+#: Odoo 20 renamed the access file (ir.model.access.csv -> ir.access.csv) and its columns: `model_id` holds the
+#: model's name and `operation` a subset of "crud". Before 20 the column is `model_id:id` and holds `model_<name>`.
+ACCESS_FILES = ("security/ir.access.csv", "security/ir.model.access.csv")
 
 
 def read_manifest(path):
@@ -65,13 +70,39 @@ def new_models(addon):
     return sorted(set(found))
 
 
+def access_files(addon):
+    """The access files this addon has (a path relative to the addon)."""
+    return [rel for rel in ACCESS_FILES if os.path.isfile(os.path.join(addon, *rel.split("/")))]
+
+
+def _model_key(row):
+    """`model_<name_with_underscores>` of the model one access row is about, in either format."""
+    ref = row.get("model_id:id") or row.get("model_id/id")
+    if ref:
+        return ref.split(".")[-1]
+    name = (row.get("model_id") or "").strip()
+    if not name:
+        return ""
+    return name if name.startswith("model_") and "." not in name else "model_" + name.replace(".", "_")
+
+
 def access_rows(addon):
-    path = os.path.join(addon, "security", "ir.model.access.csv")
-    try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            return {(row.get("model_id:id") or row.get("model_id/id") or "").split(".")[-1] for row in csv.DictReader(handle)}
-    except OSError:
-        return None
+    """The models the access files of this addon give a row to (as `model_<name>`), or None without an access file."""
+    found = None
+    for rel in access_files(addon):
+        try:
+            with open(os.path.join(addon, *rel.split("/")), encoding="utf-8", newline="") as handle:
+                found = (found or set()) | {_model_key(row) for row in csv.DictReader(handle)}
+        except OSError:
+            continue
+    return found
+
+
+def _expected_access_file(addon, odoo_version):
+    present = access_files(addon)
+    if present:
+        return present[0]
+    return ACCESS_FILES[0] if str(odoo_version or "").isdigit() and int(odoo_version) >= 20 else ACCESS_FILES[1]
 
 
 def audit_addon(addon, odoo_version=None):
@@ -85,11 +116,12 @@ def audit_addon(addon, odoo_version=None):
         if not os.path.isfile(os.path.join(addon, *rel.split("/"))):
             errors.append(f"the manifest lists '{rel}', which does not exist")
     rows = access_rows(addon)
-    if rows is not None and "security/ir.model.access.csv" not in listed:
-        warnings.append("security/ir.model.access.csv exists but the manifest does not load it")
+    for rel in access_files(addon):
+        if rel not in listed:
+            warnings.append(f"{rel} exists but the manifest does not load it")
     for model in new_models(addon):
         if rows is None or f"model_{model.replace('.', '_')}" not in rows:
-            errors.append(f"model '{model}' has no row in security/ir.model.access.csv")
+            errors.append(f"model '{model}' has no row in {_expected_access_file(addon, odoo_version)}")
     version = str(manifest.get("version", ""))
     if odoo_version and version and not version.startswith(f"{odoo_version}."):
         warnings.append(f"version '{version}' does not start with {odoo_version}.")

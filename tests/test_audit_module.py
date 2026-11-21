@@ -59,6 +59,26 @@ class TestAudit(unittest.TestCase):
                    "id,name,model_id:id,group_id:id,perm_read\naccess_x,x,model_x_thing,base.group_user,1\n")
         self.assertEqual(audit_module.audit_addon(self.addon, "19"), ([], []))
 
+    def test_odoo_20_names_the_access_file_ir_access_csv_and_the_model_by_its_name(self):
+        self.manifest("'security/ir.access.csv'", version="20.0.1.0.0")
+        self.write("models/a.py", MODEL % "x.thing")
+        self.write("security/ir.access.csv",
+                   "id,name,model_id,group_id/id,operation,domain\naccess_x,x,x.thing,base.group_user,crud,\n")
+        self.assertEqual(audit_module.audit_addon(self.addon, "20"), ([], []))
+
+    def test_a_missing_row_names_the_access_file_of_the_version(self):
+        self.manifest(version="20.0.1.0.0")
+        self.write("models/a.py", MODEL % "x.thing")
+        self.assertIn("security/ir.access.csv", audit_module.audit_addon(self.addon, "20")[0][0])
+        self.assertIn("security/ir.model.access.csv", audit_module.audit_addon(self.addon, "19")[0][0])
+
+    def test_a_row_for_another_model_does_not_count(self):
+        self.manifest("'security/ir.access.csv'", version="20.0.1.0.0")
+        self.write("models/a.py", MODEL % "x.thing")
+        self.write("security/ir.access.csv",
+                   "id,name,model_id,group_id/id,operation,domain\naccess_x,x,x.other,base.group_user,crud,\n")
+        self.assertEqual(len(audit_module.audit_addon(self.addon, "20")[0]), 1)
+
     def test_an_access_file_the_manifest_does_not_load_is_a_warning(self):
         self.manifest()
         self.write("security/ir.model.access.csv", "id,name,model_id:id\n")

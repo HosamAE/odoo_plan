@@ -31,7 +31,7 @@ MANIFEST_TEMPLATE = """# -*- coding: utf-8 -*-
     'license': 'LGPL-3',
     'depends': ['base'],
     'data': [
-        'security/ir.model.access.csv',
+        '{access_file}',
         'views/{name}_views.xml',
         'views/{name}_menus.xml',
     ],
@@ -142,6 +142,15 @@ SECURITY_TEMPLATE = """id,name,model_id:id,group_id:id,perm_read,perm_write,perm
 access_{name}_user,{name}.user,model_{underscore_model},base.group_user,1,1,1,1
 """
 
+# Odoo 20: security/ir.access.csv, the model by its name, the operations as a subset of "crud".
+SECURITY_TEMPLATE_20 = """id,name,model_id,group_id/id,operation,domain
+access_{name}_user,{name}.user,{model_name},base.group_user,crud,
+"""
+
+
+def _access_file(version):
+    return "security/ir.access.csv" if str(version).isdigit() and int(version) >= 20 else "security/ir.model.access.csv"
+
 
 def create_scaffold_module(name, target_dir, version="19", summary="Custom business addon"):
     title = name.replace("_", " ").title()
@@ -162,7 +171,7 @@ def create_scaffold_module(name, target_dir, version="19", summary="Custom busin
 
     # 1. __manifest__.py
     with open(os.path.join(addon_path, "__manifest__.py"), "w", encoding="utf-8") as f:
-        f.write(MANIFEST_TEMPLATE.format(title=title, version=version, summary=summary, name=name, category=_setting('ODOO_SCAFFOLD_CATEGORY', 'Custom'), author=_setting('ODOO_SCAFFOLD_AUTHOR', _git_user())))
+        f.write(MANIFEST_TEMPLATE.format(access_file=_access_file(version), title=title, version=version, summary=summary, name=name, category=_setting('ODOO_SCAFFOLD_CATEGORY', 'Custom'), author=_setting('ODOO_SCAFFOLD_AUTHOR', _git_user())))
 
     # 2. __init__.py files
     with open(os.path.join(addon_path, "__init__.py"), "w", encoding="utf-8") as f:
@@ -183,8 +192,11 @@ def create_scaffold_module(name, target_dir, version="19", summary="Custom busin
         f.write(MENUS_TEMPLATE.format(name=name, title=title))
 
     # 5. Security CSV
-    with open(os.path.join(addon_path, "security", "ir.model.access.csv"), "w", encoding="utf-8") as f:
-        f.write(SECURITY_TEMPLATE.format(name=name, underscore_model=underscore_model))
+    with open(os.path.join(addon_path, *_access_file(version).split("/")), "w", encoding="utf-8") as f:
+        if _access_file(version).endswith("ir.access.csv"):
+            f.write(SECURITY_TEMPLATE_20.format(name=name, model_name=model_name))
+        else:
+            f.write(SECURITY_TEMPLATE.format(name=name, underscore_model=underscore_model))
 
     # 6. Auto-register in .github/modules.txt if project has one
     modules_txt = os.path.join(target_dir, ".github", "modules.txt")
