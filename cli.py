@@ -8,6 +8,15 @@ import os
 import re
 import sys
 
+# Reports carry file names and messages in any language (pylint printed an
+# O-umlaut and a Windows console set to Arabic, cp1256, crashed on it).
+# Say what cannot be shown with a ? instead of dying after the work is done.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 from test_runner import run_odoo_test
 from linter import run_linter
 from ai_diagnoser import generate_diagnostic_prompt
