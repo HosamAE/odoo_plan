@@ -694,10 +694,12 @@ def odools_text(version, name, conf):
         f'paths = ["**/odoo{v}/projects/{name}/**"]',
         'path_type = "notin"',
         "",
-        "# Tests touch models of modules installed in the test DB without declaring them.",
+        "# Tests touch models and fields of modules installed in the test DB without declaring them, use a model that",
+        "# only exists where an optional module is installed (they skip otherwise) and import tools only a browser run",
+        "# needs (playwright).",
         "[[config.diagnostic_filters]]",
         'paths = ["**/tests/**"]',
-        'codes = ["OLS03001"]',
+        'codes = ["OLS03001", "OLS03002", "OLS03028", "OLS02001"]',
         "",
     ]
     return "\n".join(lines)
