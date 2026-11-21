@@ -32,6 +32,10 @@ def check_xml_syntax(module_path):
 def odoo_env(version):
     """The environment pylint needs to import odoo (no false import errors)."""
     env = dict(os.environ)
+    # Whatever the console's code page is (cp1256, cp1252...), pylint must print a name like "Öst" instead of
+    # crashing on it: a crash is reported as F0002 and the file is not checked at all.
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     source = os.path.join(get_odoo_root(), f"odoo{version}", "odoo")
     if os.path.isdir(source):
         env["PYTHONPATH"] = os.pathsep.join(p for p in (source, env.get("PYTHONPATH")) if p)
@@ -56,7 +60,7 @@ def run_linter(module_path, version="17"):
             cmd.append(f"--rcfile={rcfile}")
         try:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                 env=odoo_env(version))
+                                 encoding="utf-8", errors="replace", env=odoo_env(version))
             results["pylint"] = res.stdout
         except Exception as e:
             results["pylint"] = f"Pylint Execution Error: {e}"
@@ -67,7 +71,8 @@ def run_linter(module_path, version="17"):
     if os.path.exists(flake8_exe):
         cmd = [flake8_exe, module_path]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 encoding="utf-8", errors="replace", env=odoo_env(version))
             results["flake8"] = res.stdout
         except Exception as e:
             results["flake8"] = f"Flake8 Execution Error: {e}"
