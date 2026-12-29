@@ -377,6 +377,59 @@ function create({ addDiagnostic, focusIssues, pendingDiagnostics, run, runInitFa
     return result;
   }
 
+  // ------------------------------------------------------------- new code: is it sound, does the database need -u
+
+  const watch = { files: new Set(), timer: null, shown: "" };
+
+  /** Called for every saved file: after a short pause, read the saved files of this project and suggest the next step. */
+  function onCodeSaved(document) {
+    if (!document || document.uri.scheme !== "file" || !/\.(py|xml|csv)$/i.test(document.uri.fsPath)) return;
+    if (vscode.workspace.getConfiguration("odooCi").get("suggestUpgrade") === false) return;
+    watch.files.add(document.uri.fsPath);
+    clearTimeout(watch.timer);
+    watch.timer = setTimeout(() => { reviewSavedCode().catch(() => {}); }, 3000);   // one answer per burst of saves
+    if (watch.timer.unref) watch.timer.unref();
+  }
+
+  async function reviewSavedCode() {
+    const files = [...watch.files];
+    watch.files.clear();
+    const project = findProject();
+    if (!project || !files.length) return null;
+    const res = await runCli(project, ["server", "precheck", "--json", "--files", ...files], 30000);
+    let data;
+    try { data = JSON.parse(res.stdout); } catch (e) { return null; }
+    if (data.problems && data.problems.length) {
+      const first = data.problems[0];
+      const more = data.problems.length > 1 ? ` (+${data.problems.length - 1} more)` : "";
+      const key = `${first.file}:${first.line}:${first.message}`;
+      if (watch.shown === key) return data;
+      watch.shown = key;
+      const answer = await vscode.window.showErrorMessage(`${first.module}: ${first.message}${more}\n${first.advice}`.slice(0, 500), "Open the line");
+      if (answer === "Open the line") {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(first.file));
+        const editor = await vscode.window.showTextDocument(doc);
+        const pos = new vscode.Position(Math.max(0, first.line - 1), 0);
+        editor.selection = new vscode.Selection(pos, pos);
+        editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+      }
+      return data;
+    }
+    watch.shown = "";
+    if (data.upgrade && data.upgrade.length) {
+      const modules = data.upgrade.join(",");
+      const db = serverRun.db || (state.servers.find((s) => s.db) || {}).db || null;
+      const where = db ? ` on ${db}` : "";
+      const answer = await vscode.window.showInformationMessage(`${modules} changed and reads fine. The database may need an upgrade${where}.`, "Upgrade now", "Not now");
+      if (answer === "Upgrade now") {
+        if (db) return upgradeDatabase({ db, modules });
+        const picked = await pickDatabase(project, { required: true, title: `Upgrade ${modules}: database` });
+        if (picked && picked.db) await upgradeDatabase({ db: picked.db, modules });
+      }
+    }
+    return data;
+  }
+
   // ------------------------------------------------------------- backup and drop
 
   function getBackupDir(project) {
@@ -621,7 +674,7 @@ function create({ addDiagnostic, focusIssues, pendingDiagnostics, run, runInitFa
   /** The last CI run, for the Quality page: the same phases and steps the sidebar shows, as plain data. */
   function ciView() {
     return {
-      running: !!ctx.child, mode: state.mode, result: state.result ? { passed: !!state.result.passed, blocked: !!state.result.blocked, cancelled: !!state.result.cancelled } : null,
+      running: !!ctx.child, mode: state.mode, last: state.last || {}, started: ctx.child ? state.started || null : null, result: state.result ? { passed: !!state.result.passed, blocked: !!state.result.blocked, cancelled: !!state.result.cancelled } : null,
       phases: state.phases.map((p) => ({ phase: p.phase, name: p.name })),
       steps: state.steps.map((s) => ({ phase: s.phase, name: s.name, status: s.status, seconds: s.seconds === undefined ? null : s.seconds, details: (s.details || []).slice(0, 8).map((d) => String(d).slice(0, 240)) })),
     };
@@ -740,6 +793,8 @@ function create({ addDiagnostic, focusIssues, pendingDiagnostics, run, runInitFa
     backupDatabase,
     checkDrift,
     ciView,
+    onCodeSaved,
+    reviewSavedCode,
     cliCommand,
     dropDatabase,
     duration,

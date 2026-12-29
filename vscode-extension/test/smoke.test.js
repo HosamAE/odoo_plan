@@ -30,6 +30,7 @@ const vscodeMock = {
     workspaceFolders: [{ uri: { fsPath: process.env.SMOKE_PROJECT || ["C:", "odoo", "ProjectsOdoo19", "Demo"].join("\\") } }],
     workspaceFile: null,
     getConfiguration: () => ({ get: () => undefined, update: noop }),
+    onDidSaveTextDocument: () => ({ dispose: noop }),
   },
   window: {
     createOutputChannel: () => ({ appendLine: noop, show: noop, dispose: noop }),
@@ -48,14 +49,17 @@ Module._load = (request, ...rest) => (request === "vscode" ? vscodeMock : realLo
 
 const ext = require(path.join(__dirname, "..", "extension.js"));
 const subscriptions = [];
-ext.activate({ subscriptions });
+const activated = ext.activate({ subscriptions });
 
 const pkg = require(path.join(__dirname, "..", "package.json"));
 for (const c of pkg.contributes.commands) assert.ok(registered.commands[c.command], `command not registered: ${c.command}`);
 for (const id of Object.keys(registered.commands)) {
   if (id.startsWith("odooCi.")) assert.ok(pkg.contributes.commands.some((c) => c.command === id) || id === "odooCi.steps.focus", `registered but not in package.json: ${id}`);
 }
-for (const v of pkg.contributes.views.odooStudio) assert.ok(registered.trees[v.id], `no tree for view ${v.id}`);
+// the side bar is only a door: one launcher view; the old trees are still built (the Cockpit draws from them) but not shown
+assert.deepStrictEqual(pkg.contributes.views.odooStudio.map((v) => v.id), ["odooCi.launcher"], "the side bar holds only the launcher");
+assert.ok(registered.views["odooCi.launcher"], "the launcher is registered");
+for (const [id, tree] of [["odooCi.env", activated._test.envTree], ["odooCi.actions", activated._test.actionsTree], ["odooCi.issues", activated._test.issuesTree]]) registered.trees[id] = tree;
 for (const v of pkg.contributes.views.odooCockpit) assert.ok(registered.views[v.id], `no provider for the bottom view ${v.id}`);
 assert.ok(pkg.contributes.viewsContainers.panel.some((c) => c.id === "odooCockpit"), "the cockpit has a container in the bottom panel");
 
@@ -211,3 +215,12 @@ assert.strictEqual(parseOdooCommand(`python3.12 odoo-bin --http-port=1901`, proj
 console.log(`smoke OK: ${Object.keys(registered.commands).length} commands, ${Object.keys(registered.trees).length} views, this version only`);
 subscriptions.forEach((s) => s.dispose && s.dispose());
 process.exit(0);
+
+// new code watcher: a stylesheet or script is not Odoo's data, and saving it must be silent and harmless
+{
+  const { onCodeSaved, reviewSavedCode } = ext._test;
+  assert.strictEqual(typeof reviewSavedCode, "function");
+  assert.doesNotThrow(() => onCodeSaved({ uri: { scheme: "file", fsPath: "C:\\x\\static\\a.js" } }));
+  assert.doesNotThrow(() => onCodeSaved(null));
+  console.log("ok - saving non-data files is ignored");
+}

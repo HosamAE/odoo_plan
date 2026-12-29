@@ -17,7 +17,7 @@ It works on **any Odoo project**, whatever its layout. It is the face of a set o
 | --- | --- |
 | **Servers** | Every Odoo server on the machine, however it was started (a terminal, a task, the debugger): follow one, open it, stop it, start another, start with options |
 | **Databases** | Size, version, modules, last login; upgrade, back up, check against the code, drop; the modules of a database against the code on disk; snapshots |
-| **Quality** | Static checks, a fast database test, XML and XPath validation, a full CI run, a module audit; the steps of the last run and why one failed |
+| **Quality** | Static checks, **Changed modules** (only what you changed, tested with every other module installed), a fast single-module database test, XML and XPath validation, a full CI run, a module audit; the steps of the last run and why one failed |
 | **Errors** | The errors and warnings of the running server, tied to your code: press one to open the file at the line |
 | **Graph** | The project's knowledge graph, and the dependency tree of the module you are editing |
 | **Tools** | Project setup, addon scaffolding, translations, secret scanning, and the maintenance of the tools themselves |
@@ -33,7 +33,7 @@ It works on **any Odoo project**, whatever its layout. It is the face of a set o
 
 ## A tour of the pages
 
-The sidebar is a short list: the project, the state of the server with its buttons (*Start*, *Stop*, *Restart*, *Open*), and one row for each page of the cockpit. The cockpit itself is one view in the bottom panel, beside Terminal and Problems.
+There is no sidebar list: the Cockpit is one view in the bottom panel, beside Terminal and Problems. The activity-bar icon and the status-bar item open it directly (the icon only opens the panel and gives the side bar back). What the old lists held is on its pages: the state of this Odoo version (tools, source, venv) on **Tools**, the errors and warnings on **Errors & warnings**, the maintenance commands on **Tools**.
 
 ### The map of the module you are editing
 
@@ -60,7 +60,14 @@ The page lists the databases of the project's Odoo version; those written by ano
 
 ### Quality
 
+Before a push: **Static checks** (seconds), then **Changed modules** (minutes). The second one keeps a database with every module of the project installed, built the first time and again only when the project's module list changes. For each run it copies that database, updates the modules you changed and runs their tests, plus the cross-module tests a project lists in `.github/local_ci_sweeps.txt` (one Odoo test tag per line). It finds what the one-module *Fast DB test* cannot: two modules that disagree. *Full CI* is what GitHub runs; use it when the first two pass and you want the same answer as the server.
+
+
 ![The last run: which step failed and why](https://raw.githubusercontent.com/HosamAE/odoo_plan/main/vscode-extension/media/screenshots/quality.png)
+
+### When you save code
+
+Save a `.py`, `.xml` or `.csv` of a module and, a moment later, the extension has read it: a mistake is explained where it is (module, line, what to do), and code that is fine but touches the database gets **Upgrade now** for exactly that module. Scripts, styles and tests stay silent. Turn off with `odooCi.suggestUpgrade`.
 
 ### Errors and warnings
 
@@ -141,7 +148,7 @@ Windows is where it is tested. The code has paths for Linux and macOS, but they 
 
 | File | Role |
 | --- | --- |
-| `extension.js` | Activation, commands, the sidebar, the server and CI runners |
+| `extension.js` | Activation, commands, the activity-bar door, the server and CI runners |
 | `cockpit.js` | The state the page draws, and what its buttons ask of the editor |
 | `media/cockpit.html` | The page |
 | `graph.js` | The Graph page: status, update, wiring, the map of a module |

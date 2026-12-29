@@ -14,8 +14,11 @@
     "directory": "vscode-extension"
   },
   "icon": "media/icon.png",
-  "galleryBanner": { "color": "#1f1f1f", "theme": "dark" },
-  "version": "2.4.11",
+  "galleryBanner": {
+    "color": "#1f1f1f",
+    "theme": "dark"
+  },
+  "version": "2.7.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
@@ -118,6 +121,17 @@
         "title": "Fast DB Test (Template DB)",
         "category": "Odoo Studio",
         "icon": "$(zap)"
+      },
+      {
+        "command": "odooCi.changed",
+        "title": "Test the modules I changed (fast, all modules installed)",
+        "category": "Odoo CI",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "odooCi.changedRebuild",
+        "title": "Rebuild the all-modules test database",
+        "category": "Odoo CI"
       },
       {
         "command": "odooCi.full",
@@ -371,16 +385,9 @@
     "views": {
       "odooStudio": [
         {
-          "id": "odooCi.env",
-          "name": "This Odoo Version"
-        },
-        {
-          "id": "odooCi.actions",
-          "name": "Project Control Panel"
-        },
-        {
-          "id": "odooCi.issues",
-          "name": "Errors & Warnings"
+          "type": "webview",
+          "id": "odooCi.launcher",
+          "name": "Cockpit"
         }
       ],
       "odooCockpit": [
@@ -391,121 +398,9 @@
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "odooCi.env",
-        "contents": "The Odoo version of this project.\n[$(rocket) Set up an Odoo version](command:odooCi.newVersion)\n[$(pulse) Doctor](command:odooCi.doctor)"
-      },
-      {
-        "view": "odooCi.actions",
-        "contents": "Cockpit Odoo by HosamAE:\n[$(gear) Setup Wizard](command:odooCi.setupWizard)\n[$(play) Start Server](command:odooCi.serverRunQuick)\n[$(globe) Open Browser](command:odooCi.serverOpen)\n[$(zap) Fast Test](command:odooCi.fastTest)\n[$(camera) DB Snapshot](command:odooCi.dbSnapSave)\n[$(checklist) Static Checks](command:odooCi.static)\n[$(beaker) Full CI Suite](command:odooCi.full)\n[$(add) New Addon](command:odooCi.newAddon)"
-      }
-    ],
     "menus": {
-      "view/title": [
-        {
-          "command": "odooCi.refresh",
-          "when": "view == odooCi.actions",
-          "group": "navigation@1"
-        },
-        {
-          "command": "odooCi.static",
-          "when": "view == odooCi.actions && !odooCi.running",
-          "group": "navigation@2"
-        },
-        {
-          "command": "odooCi.full",
-          "when": "view == odooCi.actions && !odooCi.running",
-          "group": "navigation@3"
-        },
-        {
-          "command": "odooCi.cancel",
-          "when": "view == odooCi.actions && odooCi.running",
-          "group": "navigation@4"
-        },
-        {
-          "command": "odooCi.showOutput",
-          "when": "view == odooCi.actions",
-          "group": "navigation@5"
-        },
-        {
-          "command": "odooCi.refreshEnv",
-          "when": "view == odooCi.env",
-          "group": "navigation@1"
-        },
-        {
-          "command": "odooCi.newVersion",
-          "when": "view == odooCi.env",
-          "group": "navigation@2"
-        },
-        {
-          "command": "odooCi.issuePrev",
-          "when": "view == odooCi.issues",
-          "group": "navigation@1"
-        },
-        {
-          "command": "odooCi.issueNext",
-          "when": "view == odooCi.issues",
-          "group": "navigation@2"
-        },
-        {
-          "command": "odooCi.issuePick",
-          "when": "view == odooCi.issues",
-          "group": "navigation@3"
-        },
-        {
-          "command": "odooCi.issueFilter",
-          "when": "view == odooCi.issues",
-          "group": "navigation@4"
-        },
-        {
-          "command": "odooCi.openServerLog",
-          "when": "view == odooCi.issues",
-          "group": "navigation@5"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "odooCi.issueOpenLog",
-          "when": "view == odooCi.issues && viewItem =~ /^issue/",
-          "group": "inline@1"
-        },
-        {
-          "command": "odooCi.issueOpenSource",
-          "when": "view == odooCi.issues && viewItem == issueWithSource",
-          "group": "inline@2"
-        },
-        {
-          "command": "odooCi.serverStop",
-          "when": "view == odooCi.actions && viewItem == server-running",
-          "group": "inline@1"
-        },
-        {
-          "command": "odooCi.serverRestart",
-          "when": "view == odooCi.actions && viewItem == server-running",
-          "group": "inline@2"
-        },
-        {
-          "command": "odooCi.serverOpen",
-          "when": "view == odooCi.actions && viewItem == server-running",
-          "group": "inline@3"
-        },
-        {
-          "command": "odooCi.serverRunQuick",
-          "when": "view == odooCi.actions && viewItem == server-stopped",
-          "group": "inline@1"
-        },
-        {
-          "command": "odooCi.static",
-          "when": "view == odooCi.actions && viewItem == quality && !odooCi.running",
-          "group": "inline@1"
-        },
-        {
-          "command": "odooCi.graphUpdate",
-          "when": "view == odooCi.actions && viewItem == graph",
-          "group": "inline@1"
-        }
-      ],
+      "view/title": [],
+      "view/item/context": [],
       "commandPalette": [
         {
           "command": "odooCi.cockpitTab",
@@ -578,6 +473,11 @@
           "type": "boolean",
           "default": true,
           "description": "Knowledge graph: when the project opens and its graph is behind the code, update it quietly in the background (no pop-up). Turn off to update it only with the Update button of the Graph page."
+        },
+        "odooCi.suggestUpgrade": {
+          "type": "boolean",
+          "default": true,
+          "description": "When you save code of a module, read it at once: if it has a mistake, say what and where; if it is fine and the database needs an upgrade, offer 'Upgrade now' for exactly that module. Turn off to be left alone."
         },
         "odooCi.graph.followEditor": {
           "type": "boolean",

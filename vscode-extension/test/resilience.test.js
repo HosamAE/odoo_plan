@@ -34,7 +34,8 @@ function makeVscode(refusedViews) {
     window: {
       createOutputChannel: () => ({ appendLine: noop, append: noop, show: noop, clear: noop, dispose: noop }),
       createStatusBarItem: () => { const item = { show: () => { item.shown = true; }, hide: noop, dispose: noop }; statusItems.push(item); return item; },
-      registerTreeDataProvider: (id, provider) => {
+      registerTreeDataProvider: (id, provider) => { registered.trees[id] = provider; return { dispose: noop }; },
+      registerWebviewViewProvider: (id, provider) => {
         if (refusedViews.includes(id)) throw new Error(`No view is registered with id: ${id}`);
         registered.trees[id] = provider;
         return { dispose: noop };
@@ -49,15 +50,15 @@ function makeVscode(refusedViews) {
   };
 }
 
-let current = makeVscode(["odooCi.issues"]);
+let current = makeVscode(["odooCi.launcher"]);
 const realLoad = Module._load;
 Module._load = (request, ...rest) => (request === "vscode" ? current : realLoad(request, ...rest));
 const ext = require(path.join(__dirname, "..", "extension.js"));
 
 const subscriptions = [];
 assert.doesNotThrow(() => ext.activate({ subscriptions }), "a refused view must not stop the activation");
-assert.ok(registered.trees["odooCi.actions"] && registered.trees["odooCi.env"], "the views the window does know are registered");
-assert.ok(!registered.trees["odooCi.issues"], "the refused one is not");
+assert.ok(registered.trees["odooCi.cockpitView"], "the views the window does know are registered");
+assert.ok(!registered.trees["odooCi.launcher"], "the refused one is not");
 for (const command of ["odooCi.serverRun", "odooCi.serverRunQuick", "odooCi.serverUpgrade", "odooCi.serverDrift", "odooCi.issueNext", "odooCi.issuePick", "odooCi.static"]) {
   assert.ok(registered.commands[command], `${command} is still registered, after the refused view`);
 }

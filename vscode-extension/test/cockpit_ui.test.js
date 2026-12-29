@@ -251,8 +251,8 @@ const checks = `
     ok(!document.getElementById("page-quality").hidden && /Passed/.test(q.querySelector(".pill").textContent), "the Quality tab shows how the last run ended");
     ok(/Static checks/.test(q.textContent) && /Install and test/.test(q.textContent) && q.querySelectorAll(".check.ok").length === 3, "with its phases and steps");
     window.__sent.length = 0;
-    ["Static checks", "Fast DB test", "Validate XML & XPath", "Full CI", "Full CI, stop servers first", "Audit this module", "Show output", "Open test log"].forEach(function (label) { click(btn(q, label)); });
-    ok(["odooCi.static", "odooCi.fastTest", "odooCi.xpathCheck", "odooCi.full", "odooCi.fullStop", "odooCi.audit", "odooCi.showOutput", "odooCi.openLog"].every(function (c) {
+    ["Static checks", "Changed modules", "Fast DB test", "Validate XML & XPath", "Full CI", "Full CI, stop servers first", "Audit this module", "Show output", "Open test log"].forEach(function (label) { click(btn(q, label)); });
+    ok(["odooCi.static", "odooCi.changed", "odooCi.fastTest", "odooCi.xpathCheck", "odooCi.full", "odooCi.fullStop", "odooCi.audit", "odooCi.showOutput", "odooCi.openLog"].every(function (c) {
       return window.__sent.some(function (m) { return m.cmd === "run" && m.command === c; }); }), "each button starts its own command");
     ok(btn(q, "Cancel").disabled, "Cancel is off while nothing runs");
     post(S.ciRunning); await wait(60);
@@ -271,6 +271,10 @@ const checks = `
     ok(!document.getElementById("page-tools").hidden && tl.querySelectorAll("button.tool").length === 15, "the Tools tab offers the fifteen tools of a developer");
     post(Object.assign({}, S.base, { maintainer: true })); await wait(60);
     ok(tl.querySelectorAll("button.tool").length === 17 && /Tools CI/.test(tl.textContent), "the two tools for maintainers of the tools appear with the setting odooCi.maintainerTools");
+    post(S.base); await wait(60);
+    post(Object.assign({}, S.base, { env: { v: "20", tools: true, source: true, venv: false, branch: "20.0", ready: false } })); await wait(60);
+    ok(/Odoo 20/.test(tl.textContent) && /✓ Tools/.test(tl.textContent) && /✗ Python venv/.test(tl.textContent), "the Tools page says what this Odoo version has and lacks (it used to be a side-bar tree)");
+    ok(Array.prototype.some.call(tl.querySelectorAll("button.tool"), function (b) { return /^Set up Odoo 20/.test(b.textContent); }), "an incomplete version offers its setup");
     post(S.base); await wait(60);
     ok(["Developer", "Databases", "Maintenance"].every(function (g) { return Array.prototype.some.call(tl.querySelectorAll(".tg"), function (e) { return e.textContent === g; }); }), "in three groups");
     window.__sent.length = 0;

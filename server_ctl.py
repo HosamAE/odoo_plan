@@ -7,6 +7,7 @@ tested in Python and the extension stays a thin screen:
   command  the exact command line for these choices           (database, -u / -i, port, dev mode)
   upgrade  run `-u all` or `-u a,b` on ONE database and say what broke - refusing when another server is using it
   health   read a server log and say: starting, healthy, problems or failed - and what to do about it
+  precheck the changed files: do they parse, and which module needs `-u`
   drift    which stored fields the code has and the database lacks - the module that needs `-u`
 
 THE UPGRADE REFUSES A DATABASE SOMEONE ELSE IS USING. Found on 2026-11-10: `-u all` against a database a
@@ -59,6 +60,20 @@ HINTS = (
      "The port is taken by another process. Stop that server or choose another port."),
     (re.compile(r"ModuleNotFoundError|ImportError"),
      "A Python package is missing in the interpreter that started the server. Use the project's venv."),
+    (re.compile(r"External ID not found|No matching record found for external id|ref\(\) .* not found"),
+     "A view, menu or access rule points to an XML id that does not exist (yet). Usually the module that defines it "
+     "is missing from 'depends', or its file is listed later in 'data' than the file that uses it."),
+    (re.compile(r"Field `?[\w.]+`? does not exist|Unknown field|field .* does not exist in model"),
+     "A view or domain names a field that the model does not have. Check the spelling, or that the module that "
+     "adds the field is in 'depends'."),
+    (re.compile(r"Element '<[\w:-]+>' cannot be located in parent view|Invalid view|xpath.*not found", re.I),
+     "An inherited view's xpath finds nothing: the parent view changed or another module already moved that element. "
+     "Open the view and make the xpath match what is there now."),
+    (re.compile(r"Missing required value|null value in column .* violates not-null"),
+     "A required field has no value. Give the record a value, or set a default on the field."),
+    (re.compile(r"Invalid field .* on model|has no attribute|AttributeError"),
+     "The code uses a name the object does not have: a typo, a field of a module that is not installed, or a "
+     "method that was renamed."),
     (re.compile(r"ParseError|while parsing"),
      "A data file (XML/CSV) of a module did not load. The file named above is the one."),
 )
@@ -497,6 +512,21 @@ def cmd_drift(args):
     return 1 if missing else 0
 
 
+def cmd_precheck(args):
+    from code_precheck import precheck
+    result = precheck(args.files)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        for item in result["problems"]:
+            print(f"{item['file']}:{item['line']}: {item['message']} - {item['advice']}")
+        if result["upgrade"]:
+            print("Upgrade: -u " + ",".join(result["upgrade"]))
+        elif not result["problems"]:
+            print("Nothing to upgrade.")
+    return 1 if result["problems"] else 0
+
+
 def cmd_health(args):
     try:
         with open(args.log, encoding="utf-8", errors="replace") as handle:
@@ -558,6 +588,11 @@ def main(argv=None):
     drift.add_argument("-d", "--db")
     drift.add_argument("--json", action="store_true")
     drift.set_defaults(run=cmd_drift)
+
+    precheck = sub.add_parser("precheck", help="read the changed files: do they parse, which module needs -u")
+    precheck.add_argument("--files", nargs="+", required=True)
+    precheck.add_argument("--json", action="store_true")
+    precheck.set_defaults(run=cmd_precheck)
 
     health = sub.add_parser("health", help="judge a server log")
     health.add_argument("--log", required=True)

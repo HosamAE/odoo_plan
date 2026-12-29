@@ -168,8 +168,8 @@ def run_static(repo, version, base):
         else:
             ok = False
             _say(f"  [FAIL] {name}")
-            tail = [l for l in (res.stdout + res.stderr).strip().splitlines()
-                    if l.strip() and not l.startswith("[notice]")][-25:]
+            tail = [row for row in (res.stdout + res.stderr).strip().splitlines()
+                    if row.strip() and not row.startswith("[notice]")][-25:]
             for line in tail:
                 _say("         " + line)
             _event(type="step", phase="static", name=name, status="fail", seconds=round(took), details=tail)
@@ -206,7 +206,7 @@ def run_version_gates(repo, version, has_ci):
             _say(f"  [OK]   {name}  ({took:.0f}s)")
             _event(type="step", phase="static", name=name, status="ok", seconds=round(took))
         else:
-            tail = [l for l in (res.stdout + res.stderr).strip().splitlines() if l.strip()][-25:]
+            tail = [row for row in (res.stdout + res.stderr).strip().splitlines() if row.strip()][-25:]
             if adopted:
                 ok = False
                 _say(f"  [FAIL] {name}")
@@ -236,6 +236,147 @@ def _modules_and_tags(repo, version):
     names = sorted(d for d in os.listdir(repo)
                    if os.path.isfile(os.path.join(repo, d, "__manifest__.py")))
     return ",".join(names), ",".join("/" + n for n in names)
+
+
+# ----------------------------------------------------------------------
+# --changed: the middle road between "Fast DB test" and the full run
+#
+# The fast test installs ONE module on a database that has only Odoo's core,
+# so it cannot see two modules disagreeing (a menu a group sees but cannot
+# open, a field that reads another company's records). The full run sees
+# them but takes as long as CI. This one keeps a database with EVERY module
+# of the project installed (built once, rebuilt when the module register
+# changes), copies it for each run, updates only the modules you changed and
+# runs their tests plus the project's cross-module sweeps.
+#
+# The sweeps are the project's own, one test tag per line in
+# .github/local_ci_sweeps.txt, e.g. `/base_module:TestMenuReachability`.
+# Odoo runs the tests of the modules it updates, so the module a sweep lives
+# in is updated too.
+# ----------------------------------------------------------------------
+NAME_OK = re.compile(r"^[A-Za-z0-9_]+$")
+SWEEPS_FILE = os.path.join(".github", "local_ci_sweeps.txt")
+
+
+def changed_modules(repo, base):
+    """Modules (top folders with a manifest) that differ from `base`, are
+    modified, or are new and untracked."""
+    names = set()
+    for args in (("diff", "--name-only", f"{base}...HEAD"), ("diff", "--name-only", "HEAD"),
+                 ("ls-files", "--others", "--exclude-standard")):
+        for line in _git(repo, *args).splitlines():
+            top = line.strip().split("/", 1)[0]
+            if top and os.path.isfile(os.path.join(repo, top, "__manifest__.py")):
+                names.add(top)
+    return sorted(names)
+
+
+def sweep_tags(repo):
+    """The project's cross-module test tags and the modules they live in."""
+    path = os.path.join(repo, SWEEPS_FILE)
+    if not os.path.isfile(path):
+        return [], []
+    tags = [ln.strip() for ln in open(path, encoding="utf-8") if ln.strip() and not ln.lstrip().startswith("#")]
+    modules = []
+    for tag in tags:
+        module = tag.lstrip("-+/").split(":", 1)[0].split(".", 1)[0]
+        if NAME_OK.match(module) and module not in modules:
+            modules.append(module)
+    return tags, modules
+
+
+def template_name(project):
+    return re.sub(r"[^a-z0-9_]", "_", f"{project.lower()}_ci_all")
+
+
+def _register_stamp(modules):
+    import hashlib
+    return hashlib.sha256(modules.encode()).hexdigest()
+
+
+def _template_ok(stamp_path, modules):
+    try:
+        return json.load(open(stamp_path)).get("register") == _register_stamp(modules)
+    except (OSError, ValueError):
+        return False
+
+
+def _ensure_template(repo, version, name, conf_file, rebuild, modules, log_dir, py, odoo_bin, env):
+    """The database with every module installed. True when it is ready."""
+    import db_fast
+    tpl = template_name(name)
+    stamp = os.path.join(log_dir, "template.json")
+    exists = db_fast.check_database_exists(tpl, py, env)
+    if exists and not rebuild and _template_ok(stamp, modules):
+        _say(f"  template   {tpl} (ready)")
+        return True
+    why = "asked for" if rebuild else ("the module register changed" if exists else "first use")
+    _say(f"  template   {tpl}: building ({why}); this is the slow part and happens once")
+    _event(type="step", phase="tests", key="template", status="running",
+           name=f"Build the all-modules database ({why}, once)")
+    started = time.time()
+    subprocess.run([py, odoo_bin, "db", "-c", conf_file, "drop", tpl], capture_output=True)
+    log_path = os.path.join(log_dir, "template-build.log")
+    with open(log_path, "w", encoding="utf-8") as log:
+        res = subprocess.run([py, odoo_bin, "-c", conf_file, "-d", tpl, f"--db-filter=^{tpl}$",
+                              "--without-demo=all", "-i", modules, "--stop-after-init",
+                              "--http-port=1994", "--log-level=warn"],
+                             stdout=log, stderr=subprocess.STDOUT, cwd=os.path.dirname(odoo_bin))
+    ok = res.returncode == 0 and db_fast.check_database_exists(tpl, py, env)
+    if ok:
+        json.dump({"register": _register_stamp(modules), "built": time.strftime("%Y-%m-%d %H:%M")}, open(stamp, "w"))
+    _say(f"  template   {'ready' if ok else 'FAILED, see ' + log_path} ({(time.time() - started) / 60:.1f} min)")
+    _event(type="step", phase="tests", key="template", status="ok" if ok else "fail",
+           name="The all-modules database is ready" if ok else "The all-modules database could not be built",
+           seconds=round(time.time() - started), details=[] if ok else [log_path])
+    return ok
+
+
+def run_changed(repo, version, name, conf_file, base, keep_db=False, rebuild=False):
+    import db_fast
+    py = fs(f"{WIN_ROOT}/odoo{version}/venv/Scripts/python.exe")
+    odoo_bin = fs(f"{WIN_ROOT}/odoo{version}/odoo/odoo-bin")
+    changed = changed_modules(repo, base)
+    if not changed:
+        _say("  nothing changed against " + base + ": no module to test")
+        _event(type="step", phase="tests", key="tests", status="ok", name="No module changed")
+        return True
+    modules, _tags = _modules_and_tags(repo, version)
+    tags, sweep_mods = sweep_tags(repo)
+    log_dir = os.path.join(tempfile.gettempdir(), "odoo-ai-ci", f"{version}-{name}")
+    os.makedirs(log_dir, exist_ok=True)
+    env = db_fast.db_env(conf_file)
+    if not _ensure_template(repo, version, name, conf_file, rebuild, modules, log_dir, py, odoo_bin, env):
+        return False
+    update = list(dict.fromkeys(changed + sweep_mods))
+    run_tags = ",".join([f"/{m}" for m in changed] + tags)
+    tpl = template_name(name)
+    db = f"{tpl}_run"
+    log_path = os.path.join(log_dir, "odoo-test.log")
+    _say(f"  changed    {', '.join(changed)}")
+    _say(f"  sweeps     {len(tags)} cross-module test tag(s)" if tags else "  sweeps     none (.github/local_ci_sweeps.txt)")
+    _event(type="log", path=log_path)
+    _event(type="step", phase="tests", key="tests", status="running",
+           name=f"Test {len(changed)} changed module(s) with all the others installed")
+    subprocess.run([py, odoo_bin, "db", "-c", conf_file, "drop", db], capture_output=True)
+    cloned = subprocess.run([py, odoo_bin, "db", "-c", conf_file, "duplicate", tpl, db],
+                            capture_output=True, text=True)
+    if cloned.returncode:
+        _say("  [FAIL] could not copy the template database: " + (cloned.stderr or cloned.stdout)[-300:])
+        _event(type="step", phase="tests", key="tests", status="fail",
+               name="Could not copy the template database", details=[(cloned.stderr or cloned.stdout)[-300:]])
+        return False
+    started = time.time()
+    with open(log_path, "w", encoding="utf-8") as log:
+        subprocess.run([py, odoo_bin, "-c", conf_file, "-d", db, f"--db-filter=^{db}$",
+                        "-u", ",".join(update), "--test-enable", "--test-tags", run_tags,
+                        "--stop-after-init", "--http-port=1994", "--log-level=warn",
+                        "--log-handler=odoo.tests:INFO"],
+                       stdout=log, stderr=subprocess.STDOUT, cwd=os.path.dirname(odoo_bin))
+    ok = _judge_run(repo, py, log_path, started)
+    if not keep_db:
+        subprocess.run([py, odoo_bin, "db", "-c", conf_file, "drop", db], capture_output=True)
+    return ok
 
 
 #: Starts odoo-bin with the clock set to a moment (freezegun, ticking from there):
@@ -282,9 +423,19 @@ def run_tests(repo, version, name, conf_file, keep_db, at=None):
         if at:
             _say(f"  clock      {at} UTC (frozen start, ticking)")
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=os.path.dirname(odoo_bin))
-    _say(f"  took       {(time.time() - started) / 60:.0f} min")
+    ok = _judge_run(repo, py, log_path, started)
+    if not keep_db:
+        subprocess.run([py, odoo_bin, "db", "-c", conf_file, "drop", db], capture_output=True)
+    return ok
+
+
+def _judge_run(repo, py, log_path, started, key="tests", phase="tests"):
+    """Read an Odoo test log the way CI does: every result line must say
+    "0 failed, 0 error(s)", then the project's own log gate. Says each
+    verdict, reports it to the extension, returns True when all is clean."""
+    _say(f"  took       {(time.time() - started) / 60:.1f} min")
     text = open(log_path, encoding="utf-8", errors="replace").read()
-    results = [l for l in text.splitlines() if "odoo.tests.result" in l]
+    results = [row for row in text.splitlines() if "odoo.tests.result" in row]
     ok = True
     if not results:
         _say("  [FAIL] no test result line: the run did not reach the tests - see the log")
@@ -302,7 +453,7 @@ def run_tests(repo, version, name, conf_file, keep_db, at=None):
             if re.search(r"(FAIL|ERROR): Test", line) or re.search(r": (FAIL|ERROR): ", line):
                 failed_tests.append(line.split(" odoo.", 1)[-1][:180])
                 _say("         " + failed_tests[-1])
-    _event(type="step", phase="tests", key="tests", status="ok" if ok else "fail",
+    _event(type="step", phase=phase, key=key, status="ok" if ok else "fail",
            name=(summaries[-1] if summaries else "The run did not reach the tests"),
            seconds=round(time.time() - started), details=failed_tests[:40])
     gate = os.path.join(repo, ".github", "scripts", "check_test_log.py")
@@ -317,14 +468,12 @@ def run_tests(repo, version, name, conf_file, keep_db, at=None):
         found = res.stdout.strip().splitlines()[-20:] if not gate_ok else []
         for line in found:
             _say("         " + line)
-        _event(type="step", phase="tests", key="logwarnings", status="ok" if gate_ok else "fail",
+        _event(type="step", phase=phase, key="logwarnings", status="ok" if gate_ok else "fail",
                name="No framework warnings from our modules in the log", details=found)
-    if not keep_db:
-        subprocess.run([py, odoo_bin, "db", "-c", conf_file, "drop", db], capture_output=True)
     return ok
 
 
-def run_ci(path=".", static_only=False, stop_servers=False, keep_db=False, at=None):
+def run_ci(path=".", static_only=False, stop_servers=False, keep_db=False, at=None, changed=False, rebuild=False):
     project = resolve_project(os.path.abspath(path))
     if not project:
         raise SystemExit(f"not inside a project (expected ...\\ProjectsOdoo<version>\\<Project>): {path}")
@@ -333,12 +482,12 @@ def run_ci(path=".", static_only=False, stop_servers=False, keep_db=False, at=No
     branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     _git(repo, "fetch", "--quiet", "origin")
     base = f"origin/{branch}" if _git(repo, "rev-parse", "--verify", "--quiet", f"origin/{branch}") else "HEAD"
-    dirty = len([l for l in _git(repo, "status", "--porcelain").splitlines() if l.strip()])
+    dirty = len([row for row in _git(repo, "status", "--porcelain").splitlines() if row.strip()])
     _say(f"[CI] Odoo {version} / {name}  branch {branch}, compared with {base}"
          + (f", {dirty} uncommitted file(s) included" if dirty else ""))
 
     _event(type="start", project=name, version=version, branch=branch, base=base, dirty=dirty,
-           mode="static" if static_only else "full")
+           mode="static" if static_only else ("changed" if changed else "full"))
     _say("\n== Static checks (the `checks` job of ci.yml)")
     _event(type="phase", phase="static", name="Static checks (ci.yml)")
     static_ok = run_static(repo, version, base)
@@ -366,11 +515,15 @@ def run_ci(path=".", static_only=False, stop_servers=False, keep_db=False, at=No
     conf = read_conf(repo, name)
     if not conf:
         raise SystemExit(f"no .conf in {repo}")
-    tests_ok = run_tests(repo, version, name, os.path.join(repo, conf["file"]), keep_db, at)
+    conf_file = os.path.join(repo, conf["file"])
+    if changed:
+        tests_ok = run_changed(repo, version, name, conf_file, base, keep_db, rebuild)
+    else:
+        tests_ok = run_tests(repo, version, name, conf_file, keep_db, at)
 
     passed = static_ok and tests_ok
     _say("\n[CI] " + ("PASSED - safe to push" if passed else "FAILED - fix the above before pushing"))
-    _event(type="result", passed=passed, mode="full")
+    _event(type="result", passed=passed, mode="changed" if changed else "full")
     return 0 if passed else 1
 
 
@@ -381,5 +534,7 @@ if __name__ == "__main__":
     parser.add_argument("--static-only", action="store_true")
     parser.add_argument("--stop-servers", action="store_true")
     parser.add_argument("--keep-db", action="store_true")
+    parser.add_argument("--changed", action="store_true")
+    parser.add_argument("--rebuild-template", action="store_true")
     a = parser.parse_args()
-    sys.exit(run_ci(a.path, a.static_only, a.stop_servers, a.keep_db))
+    sys.exit(run_ci(a.path, a.static_only, a.stop_servers, a.keep_db, None, a.changed, a.rebuild_template))

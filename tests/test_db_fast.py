@@ -98,5 +98,47 @@ class TestConnection(unittest.TestCase):
             self.assertEqual(os.path.basename(found), "Proj.conf")
 
 
+class TestRunShape(unittest.TestCase):
+    """What `run_fast_clean_test` hands back, with the subprocesses faked."""
+
+    def _run(self, output, returncode=0):
+        from unittest import mock
+        fake = mock.Mock(returncode=returncode, stdout=output, stderr="")
+        with mock.patch.object(db_fast, "find_odoo_paths", return_value=("python", "odoo-bin")), \
+                mock.patch.object(db_fast, "check_database_exists", return_value=True), \
+                mock.patch.object(db_fast.subprocess, "run", return_value=fake):
+            return db_fast.run_fast_clean_test("a_module")
+
+    def test_failures_come_back_as_lines_of_text_not_characters(self):
+        """The CLI prints `failures` as it is. It was a string joined AGAIN,
+        so a failing run printed one character per line - and a passing
+        run never showed it."""
+        result = self._run(RED)
+        self.assertFalse(result["success"])
+        self.assertIsInstance(result["failures"], str)
+        self.assertIn("odoo.addons.m.tests.t: FAIL: TestX.test_y", result["failures"].splitlines())
+
+    def test_a_green_run_has_no_failures(self):
+        result = self._run(GREEN)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["failures"], "")
+
+
+class TestSafeNames(unittest.TestCase):
+    """A module name goes into a CREATE DATABASE statement: it must be a plain name."""
+
+    def test_plain_names_pass(self):
+        self.assertEqual(db_fast.safe_name("sale_stock2"), "sale_stock2")
+
+    def test_anything_else_is_refused(self):
+        for bad in ("x; DROP DATABASE postgres", "a-b", "a b", "", "a'b", "../x"):
+            with self.assertRaises(ValueError, msg=bad):
+                db_fast.safe_name(bad)
+
+    def test_the_fast_test_refuses_before_touching_anything(self):
+        with self.assertRaises(ValueError):
+            db_fast.run_fast_clean_test("x; DROP DATABASE postgres")
+
+
 if __name__ == "__main__":
     unittest.main()

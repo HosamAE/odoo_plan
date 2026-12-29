@@ -38,7 +38,7 @@ exports.run = async function run() {
     check(`all ${declared.length} declared commands are registered`, missing.length === 0, `missing: ${missing.join(", ")}`);
 
     // every view is known to the editor itself - the check that failed on 2026-11-11 with "No view is registered"
-    for (const id of ["odooCi.env", "odooCi.actions", "odooCi.issues"]) {
+    for (const id of ["odooCi.launcher", "odooCi.cockpitView"]) {
       let error = null;
       try { await vscode.commands.executeCommand(`${id}.focus`); } catch (e) { error = e; }
       check(`the editor knows the view ${id}`, !error, error && error.message);

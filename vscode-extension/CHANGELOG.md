@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.7.0
+
+- **No more side-bar lists.** The Cockpit in the bottom panel had everything the three side-bar lists held, so they are gone. The activity-bar icon (and the status-bar item) now open the Cockpit directly and hand the side bar back. What only the lists showed moved in: whether this Odoo version has its tools, source and venv (with "Set up Odoo NN" when not) is on the **Tools** page.
+
+## 2.6.0
+
+- **It speaks up by itself when you save code.** After a short pause the saved `.py`, `.xml` and `.csv` files of a module are read (`odoo-ai server precheck`, no Odoo started, milliseconds):
+  - a mistake is explained where it is: the module, the line and a sentence that says what to do (Python syntax, an XML that is not well formed or uses an id twice, a CSV row with the wrong number of columns, a manifest listing a file that is not there). "Open the line" goes to it;
+  - code that reads fine and touches the database (model, view, data, security, manifest) gets "Upgrade now" for exactly that module on the database of your running server. Scripts, styles and tests never ask;
+  - setting `odooCi.suggestUpgrade` (default on) turns it off.
+- More errors of a failed start or upgrade are explained in plain words: an XML id that does not exist, a view naming a missing field, an xpath that finds nothing, a missing required value, a misspelt attribute.
+
+## 2.5.0
+
+- **Changed modules** (Quality page, sidebar, status menu, `odoo-ai ci --changed`): the step between the one-module Fast DB test and the 45-minute full run. It keeps a database with every module of the project installed (built once, rebuilt when the module register changes), copies it for each run, updates only the modules you changed and runs their tests plus the project's cross-module sweeps (`.github/local_ci_sweeps.txt`, one Odoo test tag per line). It finds what the Fast DB test cannot: two modules disagreeing, such as a menu a group sees but cannot open.
+- The Quality page says what each run is for, and how long it took the last time it passed.
+- The Fast DB test refuses a module name that is not a plain name (it goes into a `CREATE DATABASE` statement), and no longer falls back to a database called `test_db` when the copy fails: it reports that nothing was tested.
+- `build_vsix.py` stops if a source file is missing from the package, and keeps the newest three builds beside the source.
+
 ## 2.4.11
 
 - The code is easier to maintain: `extension.js` (1698 lines) is split, unchanged, into `server.js` (server control, upgrade, backup, drop, health), `trees.js` (the sidebar trees) and `issues.js` (errors and warnings). Nothing a person sees changes.

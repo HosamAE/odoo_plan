@@ -46,6 +46,12 @@ FILES = [
     "media/screenshots/light-theme.png"
 ]
 
+# A source file left out of the package makes the installed extension fail to
+# start ("Cannot find module"), and nothing in this folder would notice.
+MISSING = sorted(p.name for p in HERE.glob("*.js") if p.name not in FILES)
+if MISSING:
+    raise SystemExit(f"build_vsix.py: add to FILES, or the installed extension cannot start: {', '.join(MISSING)}")
+
 pkg = json.loads((HERE / "package.json").read_text(encoding="utf-8"))
 out = HERE / f"{pkg['name']}-{pkg['version']}.vsix"
 
@@ -97,3 +103,17 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(HERE / rel, f"extension/{rel}")
 
 print(f"Built package: {out}")
+
+# Old builds pile up beside the source (git ignores them). Keep the newest KEEP.
+KEEP = 3
+
+
+def _version_key(path):
+    stem = path.stem.rsplit("-", 1)[-1]
+    return tuple(int(part) if part.isdigit() else 0 for part in stem.split("."))
+
+
+builds = sorted(HERE.glob(f"{pkg['name']}-*.vsix"), key=_version_key)
+for old in builds[:-KEEP]:
+    old.unlink()
+    print(f"Removed old build: {old.name}")

@@ -40,7 +40,7 @@ With no version anywhere, `workspace`, `doctor`, `info` and `move-projects` run 
 | --- | --- |
 | Check a version's setup, repair what is safe | `odoo-ai doctor` / `odoo-ai doctor --fix` |
 | Wire projects (workspace, graph config, `.mcp.json`, `CLAUDE.md`, `odools.toml`) | `odoo-ai workspace` |
-| Test before pushing | the `CI` button in VS Code, or `odoo-ai ci --static-only` / `odoo-ai ci` |
+| Test before pushing | the `CI` button in VS Code, or `odoo-ai ci --static-only` / `odoo-ai ci --changed` / `odoo-ai ci` |
 | Knowledge graph of the project here | `odoo-ai kg status` / `odoo-ai kg index` |
 | Rebuild every project's graph | `C:\odoo\bin\build_graphs.bat` |
 | Optional: move projects from `C:\odoo\ProjectsOdoo<NN>` into `odoo<NN>\projects` (not done here) | `odoo-ai move-projects`, then `--apply` |

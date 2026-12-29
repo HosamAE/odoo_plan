@@ -336,7 +336,7 @@ pre.report { font: 12px/1.45 var(--mono); background: var(--bg); border: 1px sol
       door("dbs", "Databases", S.databases ? String(S.databases.length) : "…", sv.db ? "serving " + sv.db : "Upgrade, back up, check against the code",
         [btn("Refresh", "refreshDbs", null, "secondary small")]),
       door("quality", "Quality", ciHeadline(S.ci || {})[1], "Static checks, tests, XML and XPath, audit",
-        [runBtn("Static checks", "odooCi.static", "small", !!(S.ci && S.ci.running)), runBtn("Fast test", "odooCi.fastTest", "secondary small", !!(S.ci && S.ci.running))]),
+        [runBtn("Static checks", "odooCi.static", "small", !!(S.ci && S.ci.running)), runBtn("Changed", "odooCi.changed", "small", !!(S.ci && S.ci.running)), runBtn("Fast test", "odooCi.fastTest", "secondary small", !!(S.ci && S.ci.running))]),
       door("log", "Log", S.log.lines.length ? S.log.lines.length + " lines" : "no log yet", "The server's log, with errors and warnings painted",
         S.log.lines.length ? [btn("Open file", "openLog", { line: 0 }, "secondary small")] : null),
       door("issues", "Errors & warnings", String(errs), is.errors + " error(s) · " + (is.warnings || 0) + " warning(s)",
@@ -567,23 +567,35 @@ pre.report { font: 12px/1.45 var(--mono); background: var(--bg); border: 1px sol
   function runBtn(label, command, cls, disabled) { return btn(label, "run", { command: command }, cls, disabled); }
 
   function ciHeadline(C) {
-    if (C.running) return ["warn", "Running"];
+    if (C.running) {
+      var mins = C.started ? Math.floor((Date.now() - C.started) / 60000) : 0;
+      return ["warn", "Running" + (C.started ? (mins < 1 ? " · under a minute" : " · " + mins + " min") : "")];
+    }
     if (!C.result) return ["idle", "No run yet"];
     if (C.result.blocked) return ["bad", "Blocked"];
     if (C.result.cancelled) return ["warn", "Cancelled"];
-    return C.result.passed ? ["ok", C.mode === "full" ? "Passed" : "Static checks passed"] : ["bad", "Failed"];
+    return C.result.passed ? ["ok", C.mode === "full" ? "Passed" : (C.mode === "changed" ? "Changed modules passed" : "Static checks passed")] : ["bad", "Failed"];
   }
 
   function renderQuality() {
     var C = S.ci || { running: false, phases: [], steps: [], result: null, mode: null }, head = ciHeadline(C);
     var nodes = [h("h2", {}, "Quality & CI")];
+    nodes.push(h("div", { class: "hint" }, "Before a push"));
     nodes.push(h("div", { class: "row" },
       runBtn("Static checks", "odooCi.static", "", C.running),
+      runBtn("Changed modules", "odooCi.changed", "", C.running)));
+    nodes.push(h("div", { class: "hint" }, "Deeper"));
+    nodes.push(h("div", { class: "row" },
+      runBtn("Full CI", "odooCi.full", "secondary", C.running),
+      runBtn("Full CI, stop servers first", "odooCi.fullStop", "secondary", C.running)));
+    nodes.push(h("div", { class: "hint" }, "One thing at a time"));
+    nodes.push(h("div", { class: "row" },
       runBtn("Fast DB test", "odooCi.fastTest", "secondary", C.running),
       runBtn("Validate XML & XPath", "odooCi.xpathCheck", "secondary", C.running),
-      runBtn("Full CI", "odooCi.full", "secondary", C.running),
-      runBtn("Full CI, stop servers first", "odooCi.fullStop", "secondary", C.running),
       runBtn("Audit this module", "odooCi.audit", "secondary", false)));
+    function took(label, mode) { var s = C.last && C.last[mode]; return !s ? null : label + " " + (s < 90 ? s + " s" : Math.round(s / 60) + " min"); }
+    var lasts = [took("static", "static"), took("changed modules", "changed"), took("full CI", "full")].filter(Boolean);
+    if (lasts.length) nodes.push(h("div", { class: "hint" }, "Last time it passed: " + lasts.join(" · ")));
     nodes.push(h("div", { class: "row" },
       runBtn("Cancel", "odooCi.cancel", "danger small", !C.running),
       runBtn("Show output", "odooCi.showOutput", "secondary small", false),
@@ -633,6 +645,14 @@ pre.report { font: 12px/1.45 var(--mono); background: var(--bg); border: 1px sol
 
   function renderTools() {
     var nodes = [h("h2", {}, "Tools & maintenance")];
+    var env = S.env;
+    if (env) {   // what this Odoo version has on the machine (it used to be a side-bar tree)
+      nodes.push(h("div", { class: "tg" }, "Odoo " + env.v + (env.branch ? " · tools: branch " + env.branch : "")));
+      nodes.push(h("div", { class: "pills", id: "envstate" }, [["Tools", env.tools], ["Odoo source", env.source], ["Python venv", env.venv]].map(function (x) {
+        return h("span", { class: "pill " + (x[1] ? "ok" : "warn") }, (x[1] ? "✓ " : "✗ ") + x[0]);
+      })));
+      if (!env.ready) nodes.push(h("button", { class: "tool", onclick: function () { send("run", { command: "odooCi.newVersion" }); } }, h("b", {}, "Set up Odoo " + env.v), h("span", {}, "tools, source and venv for this version")));
+    }
     var MAINTAINER = { "odooCi.selfTest": true, "odooCi.syncVersions": true };   // for people who maintain the tools themselves: the setting odooCi.maintainerTools
     TOOLS.forEach(function (group) {
       var shown = group[1].filter(function (t) { return S.maintainer || !MAINTAINER[t[2]]; });

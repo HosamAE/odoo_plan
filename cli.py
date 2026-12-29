@@ -139,6 +139,12 @@ def main():
     ci_parser.add_argument("--stop-servers", action="store_true",
                            help="Stop running Odoo servers first (their crons would write to the test database)")
     ci_parser.add_argument("--keep-db", action="store_true", help="Keep the test database afterwards")
+    ci_parser.add_argument("--changed", action="store_true",
+                           help="Fast: update only the modules you changed on a copy of a database that has every module "
+                                "installed (built once), and run their tests plus the project's cross-module sweeps "
+                                "(.github/local_ci_sweeps.txt)")
+    ci_parser.add_argument("--rebuild-template", action="store_true",
+                           help="With --changed: build the all-modules database again")
     ci_parser.add_argument("--at", metavar="\"YYYY-MM-DD HH:MM\"",
                            help="Run the tests as if it were this UTC moment, e.g. just after midnight in Stockholm: \"2026-11-07 23:30\"")
 
@@ -261,7 +267,8 @@ def main():
         sys.exit(run_kg(args.action, args.path))
 
     elif args.command == "ci":
-        sys.exit(run_ci(args.path, args.static_only, args.stop_servers, args.keep_db, args.at))
+        sys.exit(run_ci(args.path, args.static_only, args.stop_servers, args.keep_db, args.at,
+                        args.changed, args.rebuild_template))
 
     elif args.command == "port":
         sys.exit(run_port(args.commit, args.to, args.apply))

@@ -95,7 +95,8 @@ C:\odoo\ProjectsOdoo19\<PROJECT>\         a project: its own git; its workspace,
 | `setup\version.json` `setup\requirements-extra.txt` | the version's Python, sources, addons path, DB user, and the packages beyond Odoo's |
 | `gates\` | the version's gates (names, framework rules, dependencies, log): `odoo-ai ci` runs them on every project, `odoo-ai gates --install` puts them in a project's CI |
 | `kg\` | the knowledge-graph engine: one graph per project |
-| `ci_local.py` | the project's CI on this machine (`odoo-ai ci`, `--at "<UTC moment>"`) |
+| `ci_local.py` | the project's CI on this machine (`odoo-ai ci`; `--changed` tests only the modules you changed, plus the sweeps in `.github/local_ci_sweeps.txt`, on a kept all-modules database; `--at "<UTC moment>"`) |
+| `code_precheck.py` | `odoo-ai server precheck`: reads saved files, explains mistakes, names the module that needs `-u` (the extension calls it on every save) |
 | `vscode-extension\` | **Cockpit Odoo**, the VS Code extension and the face of these tools: one panel for the servers, databases, quality checks, errors tied to your code, the project's graph with the dependency tree of the module you are editing, the tools, and remote databases over SSH (its own `README.md` says how it is laid out and how to work on it) |
 | `.pylintrc` `.flake8` `pylint_plugins\` | lint configuration of this version |
 | `launcher\` | the `odoo-ai` launcher and `build_graphs.bat` for `C:\odoo\bin` |
@@ -112,7 +113,7 @@ C:\odoo\ProjectsOdoo19\<PROJECT>\         a project: its own git; its workspace,
 | Is this machine whole? | `odoo-ai doctor` (`--fix` repairs what is safe), `odoo-ai setup --check` |
 | A new Odoo version | `odoo-ai new-version <NN>` (`--check` changes nothing) |
 | A new project | `odoo-ai new-project <name> --git <url>` |
-| Test before pushing | the `CI` button in VS Code, or `odoo-ai ci` |
+| Test before pushing | the `CI` button in VS Code, or `odoo-ai ci --changed` (minutes) / `odoo-ai ci` (the full run) |
 | The version's gates in a project's own CI | `odoo-ai gates --install` |
 | Keep a password out of git | `odoo-ai secrets --install-hook` once per repository; `odoo-ai secrets --staged` by hand |
 | Is an addon (or a whole project) loadable and reachable? | `odoo-ai audit -p <addon or project>`: new models without access rows, files the manifest lists that do not exist, an access file the manifest does not load |

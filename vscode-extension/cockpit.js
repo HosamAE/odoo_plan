@@ -96,7 +96,7 @@ function slimIssues(source) {
 
 /** The whole state the page draws. `inputs` are plain values; nothing here touches the editor. */
 function buildState(inputs) {
-  const { project, port, servers, focusPort, launchedPorts, serverRunning, serverDb, health, source, upgrade, databases, modulesInfo, drift, logText, logFirst, backupDir, backupBeforeUpgrade, remote, graph, ci, tools, mode } = inputs;
+  const { env, project, port, servers, focusPort, launchedPorts, serverRunning, serverDb, health, source, upgrade, databases, modulesInfo, drift, logText, logFirst, backupDir, backupBeforeUpgrade, remote, graph, ci, tools, mode } = inputs;
   const mine = (servers || []).find((s) => s.mine);
   const marks = source && source.verdict ? source.verdict.marks : null;
   return {
@@ -117,6 +117,7 @@ function buildState(inputs) {
     remote: remote || null,
     graph: graph || null,
     ci: ci || null,
+    env: env || null,   // what this Odoo version has on the machine: tools, source, venv
     tools: tools || { found: true, cli: null },   // are the odoo-ai tools there? the page says so when they are not
     mode: mode || "editor",
   };
@@ -164,7 +165,7 @@ function create(api) {
     return buildState({
       project: p, port: api.getProjectPort(p), servers: api.state.servers, focusPort: api.state.focusPort, launchedPorts: api.launchedPorts(), serverRunning: api.state.serverRunning,
       serverDb: api.serverRun.db, health: api.state.health, source, upgrade: api.state.upgrade, databases, modulesInfo, drift,
-      logText, logFirst, backupDir: api.getBackupDir(p), backupBeforeUpgrade: api.backupBeforeUpgrade(), remote: remote.state(), graph: graph.state(), ci: api.ci(), maintainer: !!(api.maintainerTools && api.maintainerTools()), tools: api.tools ? api.tools(p) : null, mode,
+      logText, logFirst, backupDir: api.getBackupDir(p), backupBeforeUpgrade: api.backupBeforeUpgrade(), remote: remote.state(), graph: graph.state(), ci: api.ci(), env: api.versionInfo ? api.versionInfo(api.odooRoot(p).replace(/[\\/]odoo\d+$/, ""), p.version) : null, maintainer: !!(api.maintainerTools && api.maintainerTools()), tools: api.tools ? api.tools(p) : null, mode,
     });
   }
 
@@ -307,6 +308,19 @@ function create(api) {
   }
 
   /** The provider of the bottom-panel view: VS Code calls it when the view is first shown. */
+  /** The activity-bar icon is only a door: it opens the Cockpit in the bottom panel and gives the side bar back. */
+  function launcherProvider(openPanel) {
+    return {
+      resolveWebviewView(view) {
+        view.webview.options = { enableScripts: false, localResourceRoots: [] };
+        view.webview.html = '<!DOCTYPE html><html><body style="font:13px var(--vscode-font-family);padding:12px">Opening the Cockpit in the bottom panel…</body></html>';
+        const go = () => { if (view.visible) Promise.resolve(openPanel()).catch(() => {}); };
+        view.onDidChangeVisibility(go);
+        go();
+      },
+    };
+  }
+
   function viewProvider(extensionPath) {
     return {
       resolveWebviewView(view) {
@@ -329,7 +343,7 @@ function create(api) {
   return {
     showTab,
     currentList: () => currentState("editor").server.list,
-    open, viewProvider, refresh: post, isOpen: () => !!panel, isViewOpen: () => surfaces.has("panel"), handle: onMessage,
+    open, viewProvider, launcherProvider, refresh: post, isOpen: () => !!panel, isViewOpen: () => surfaces.has("panel"), handle: onMessage,
     lastRender: (mode = "editor") => renders[mode] || null, remote, graph, dispose() { if (panel) panel.dispose(); if (timer) clearInterval(timer); },
   };
 }

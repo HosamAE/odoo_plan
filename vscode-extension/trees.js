@@ -150,7 +150,7 @@ function create({ state, serverRun, findProject, getProjectPort, getOdooRoot, to
         if (state.result) {
           const r = new vscode.TreeItem(
             state.result.blocked ? "Blocked: an Odoo server is running"
-              : state.result.passed ? (state.mode === "full" ? "Passed - safe to push" : "Static checks passed")
+              : state.result.passed ? (state.mode === "full" ? "Passed - safe to push" : (state.mode === "changed" ? "Changed modules passed" : "Static checks passed"))
               : "Failed - fix before pushing",
             vscode.TreeItemCollapsibleState.None);
           r.iconPath = state.result.passed ? ICONS.ok() : ICONS.fail();

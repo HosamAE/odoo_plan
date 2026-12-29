@@ -46,7 +46,7 @@ function setStatus(kind, label) {
   } else if (kind === "fail") {
     statusItem.text = `$(error) ${projLabel}`;
     statusItem.tooltip = "Odoo CI failed. Click to open Checks.";
-    statusItem.command = "odooCi.actions.focus";
+    statusItem.command = "odooCi.cockpitPanel";
     statusItem.backgroundColor = new vscode.ThemeColor("statusBarItem.errorBackground");
   } else {
     statusItem.text = `$(beaker) ${projLabel}`;
@@ -104,6 +104,14 @@ function onEvent(ev) {
   stepsTree.refresh();
 }
 
+/** How long each kind of run took the last time it passed, so the Quality page can say what to expect. */
+function rememberRun(mode, milliseconds) {
+  const last = Object.assign({}, state.last || {});
+  last[mode] = Math.max(1, Math.round(milliseconds / 1000));
+  state.last = last;
+  if (extContext && extContext.globalState) extContext.globalState.update("odooCi.lastRunSeconds", last);
+}
+
 function run(mode) {
   if (child) {
     vscode.window.showWarningMessage("Odoo CI is already running.");
@@ -119,14 +127,18 @@ function run(mode) {
   const args = [cli, "ci"];
   if (mode === "static") args.push("--static-only");
   if (mode === "fullStop") args.push("--stop-servers");
+  const changed = mode === "changed" || mode === "changedRebuild";
+  if (changed) args.push("--changed");
+  if (mode === "changedRebuild") args.push("--rebuild-template");
+  const runMode = mode === "static" ? "static" : (changed ? "changed" : "full");
 
-  Object.assign(state, { steps: [], phases: [], logPath: null, result: null, project, mode: mode === "static" ? "static" : "full", started: Date.now() });
+  Object.assign(state, { steps: [], phases: [], logPath: null, result: null, project, mode: runMode, started: Date.now() });
   diagnostics.clear();
   pendingDiagnostics.clear();
   stepsTree.refresh();
   output.clear();
   output.appendLine(`> ${python} ${args.join(" ")}   (in ${project.root})`);
-  setStatus("running", mode === "static" ? "static checks" : "starting");
+  setStatus("running", mode === "static" ? "static checks" : (changed ? "changed modules" : "starting"));
   vscode.commands.executeCommand("setContext", "odooCi.running", true);
 
   child = cp.spawn(python, args, {
@@ -157,13 +169,16 @@ function run(mode) {
     child = null;
     vscode.commands.executeCommand("setContext", "odooCi.running", false);
     const minutes = Math.round((Date.now() - state.started) / 60000);
+    if (code === 0 && state.result && state.result.passed) rememberRun(state.mode, Date.now() - state.started);
     if (!state.result) state.result = { passed: code === 0, mode: state.mode, cancelled: code === null };
     stepsTree.refresh();
-    const label = state.mode === "full" ? "full" : "static";
+    const label = state.mode === "full" ? "full" : (state.mode === "changed" ? "changed" : "static");
     if (state.result.passed) {
       setStatus("ok", label);
       vscode.window.showInformationMessage(
-        state.mode === "full" ? `Odoo CI passed (${minutes} min) - safe to push.` : "Odoo CI: static checks passed.");
+        state.mode === "full" ? `Odoo CI passed (${minutes} min) - safe to push.`
+          : (state.mode === "changed" ? `Odoo CI passed for the modules you changed (${minutes} min). Full CI still runs on GitHub.`
+            : "Odoo CI: static checks passed."));
     } else {
       setStatus("fail", label);
       vscode.window.showErrorMessage(
@@ -201,7 +216,7 @@ const serverCtx = {
     get serverOutput() { return serverOutput; }, set serverOutput(x) { serverOutput = x; },
 };
 const {
-  backupBeforeUpgrade, backupDatabase, checkDrift, ciView, cliCommand, dropDatabase, duration, focusServer, freePort, getBackupDir, launched, listDatabases, openServer, pollServerStatus, progressLine, remembered, restartServer, runCli, runExtensionCommand, runSetupWizard, runXPathCheck, serverArgs, serverLogPath, setBackupBeforeUpgrade, showHealth, startServer, startServerQuick, startServerWith, stopServer, stopServerAt, upgradeDatabase,
+  backupBeforeUpgrade, backupDatabase, checkDrift, ciView, onCodeSaved, reviewSavedCode, cliCommand, dropDatabase, duration, focusServer, freePort, getBackupDir, launched, listDatabases, openServer, pollServerStatus, progressLine, remembered, restartServer, runCli, runExtensionCommand, runSetupWizard, runXPathCheck, serverArgs, serverLogPath, setBackupBeforeUpgrade, showHealth, startServer, startServerQuick, startServerWith, stopServer, stopServerAt, upgradeDatabase,
 } = require("./server").create({
   state, serverRun, addDiagnostic, focusIssues, pendingDiagnostics, run, serverTerminalName, setIssuesSource,
   runInitFastDb: (...args) => runInitFastDb(...args), ctx: serverCtx,
@@ -309,7 +324,7 @@ function reportStartupProblems() {
 /** Focus the Errors & Warnings view; if this window does not know it yet, offer the picker instead of an error. */
 async function focusIssues() {
   try {
-    await vscode.commands.executeCommand("odooCi.issues.focus");
+    await showCockpitPage(extContext ? extContext.extensionPath : "", "issues");
   } catch (error) {
     await pickIssue();
   }
@@ -317,6 +332,7 @@ async function focusIssues() {
 
 function activate(context) {
   extContext = context;
+  state.last = (context.globalState && context.globalState.get("odooCi.lastRunSeconds")) || {};
   output = vscode.window.createOutputChannel("Odoo CI");
   serverOutput = vscode.window.createOutputChannel("Odoo Server", "log");
   serverDiagnostics = vscode.languages.createDiagnosticCollection("odoo-server");
@@ -336,7 +352,7 @@ function activate(context) {
     getBackupDir, backupBeforeUpgrade, setBackupBeforeUpgrade,
     listDatabases,
     extensionPath: context.extensionPath,
-    cliCommand,
+    cliCommand, versionInfo,
     cliPath: getCliPath, pythonExe: getPythonExe,
     runCommand: runExtensionCommand, ci: ciView, graphChanged: () => actionsTree.refresh(), tools: toolsStatus,
     odooRoot: (project) => path.join(getOdooRoot(project), `odoo${project.version}`),
@@ -357,11 +373,13 @@ function activate(context) {
     diagnostics,
     statusItem,
     serverItem,
-    guarded("view odooCi.actions", () => vscode.window.registerTreeDataProvider("odooCi.actions", actionsTree)),
-    guarded("view odooCi.issues", () => vscode.window.registerTreeDataProvider("odooCi.issues", issuesTree)),
+    // the side bar is only a door to the Cockpit (bottom panel); the old trees are no longer shown
+    guarded("view odooCi.launcher", () => vscode.window.registerWebviewViewProvider("odooCi.launcher", cockpit.launcherProvider(async () => {
+      await openCockpitInPanel(context.extensionPath);
+      await vscode.commands.executeCommand("workbench.action.closeSidebar");
+    }))),
     guarded("log painting", () => vscode.window.onDidChangeVisibleTextEditors(decorateVisibleLogs)),
     { dispose: issuesApi.dispose },
-    guarded("view odooCi.env", () => vscode.window.registerTreeDataProvider("odooCi.env", envTree)),
     vscode.languages.registerCodeActionsProvider([{ language: "python" }, { language: "xml" }], new RuleFixes(),
       { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
     vscode.commands.registerCommand("odooCi.newVersion", runNewVersion),
@@ -374,6 +392,8 @@ function activate(context) {
     vscode.commands.registerCommand("odooCi.translations", (uri) => translations.open(context.extensionPath, uri)),
     vscode.commands.registerCommand("odooCi.refreshEnv", () => envTree.refresh()),
     vscode.commands.registerCommand("odooCi.static", () => run("static")),
+    vscode.commands.registerCommand("odooCi.changed", () => run("changed")),
+    vscode.commands.registerCommand("odooCi.changedRebuild", () => run("changedRebuild")),
     vscode.commands.registerCommand("odooCi.full", () => run("full")),
     vscode.commands.registerCommand("odooCi.fullStop", () => run("fullStop")),
     vscode.commands.registerCommand("odooCi.serverRun", startServer),
@@ -439,6 +459,7 @@ function activate(context) {
         { label: "$(history) Restore DB Snapshot", action: "dbSnapRestore" },
         { label: "$(comment-discussion) Scan Translations (i18n)", action: "i18nScan" },
         { label: "$(checklist) Run static checks", action: "static" },
+        { label: "$(git-compare) Test the modules I changed (fast, all modules installed)", action: "changed" },
         { label: "$(beaker) Run full CI (install and test)", action: "full" },
         { label: "$(add) Scaffold New Addon", action: "newAddon" },
         { label: "$(pulse) Run Doctor Health Check", action: "doctor" },
@@ -472,13 +493,15 @@ function activate(context) {
   };
   context.subscriptions.push(guarded("follow the editor", () => vscode.window.onDidChangeActiveTextEditor(followEditor)), { dispose: () => clearTimeout(followTimer) });
   followEditor(vscode.window.activeTextEditor);
+  // new code: read what was just saved; say what is wrong, or offer the upgrade of exactly that module
+  context.subscriptions.push(guarded("review saved code", () => vscode.workspace.onDidSaveTextDocument(onCodeSaved)));
   const graphTimer = setTimeout(() => {   // after the window has settled
     cockpit.graph.autoUpdate().then(() => (cockpit.graph.state().status || process.env.ODOO_CI_TEST_OUT ? null : cockpit.graph.refresh())).catch(() => {});
   }, 8000);
   graphTimer.unref();
   context.subscriptions.push({ dispose: () => clearTimeout(graphTimer) });
   reportStartupProblems();
-  return { _test: { cockpit, translations, issuesTree, actionsTree, envTree, issues: module.exports._test.issues, startupProblems,
+  return { _test: { reviewSavedCode, onCodeSaved, cockpit, translations, issuesTree, actionsTree, envTree, issues: module.exports._test.issues, startupProblems,
     multi: { listOdooProcesses, pollServerStatus, startServerWith, launched, freePort, focusServer, stopServerAt, state, serverRun, detectServers, findProject } } };
 }
 

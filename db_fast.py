@@ -62,6 +62,18 @@ def db_env(config_file=None):
     return env
 
 
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def safe_name(value, what="name"):
+    """A module or database name that may go into a SQL statement and a
+    command line. Anything else is refused: these names are built into a
+    `CREATE DATABASE` statement, which cannot take a bound parameter."""
+    if not isinstance(value, str) or not SAFE_NAME.match(value):
+        raise ValueError(f"not a safe {what}: {value!r} (letters, digits and _ only)")
+    return value
+
+
 def get_template_db_name(version="19"):
     return f"odoo{version}_clean_base"
 
@@ -143,6 +155,7 @@ def judge_run(returncode, output):
 
 def run_fast_clean_test(module_name, version="19", config_file=None, tags=None):
     """Clone template DB in ~1 second, run test, then drop."""
+    safe_name(module_name, "module name")
     python_exe, odoo_bin = find_odoo_paths(version)
     tpl_name = get_template_db_name(version)
     # The project's own .conf unless one was named: it holds the database
@@ -171,10 +184,11 @@ conn.close()
     t_clone = time.perf_counter()
     c_res = subprocess.run([python_exe, "-c", clone_sql], capture_output=True, text=True, env=env)
     if c_res.returncode != 0:
-        print(f"[FAST-TEST] Clone failed, falling back to standard test. ({c_res.stderr})")
-        ephemeral_db = "test_db"
-    else:
-        print(f"[FAST-TEST] Snapshot ready in {round(time.perf_counter() - t_clone, 2)}s!")
+        # Never fall back to some other database: a test installs a module and
+        # leaves its data behind, and a database named test_db may be somebody's.
+        print(f"[FAST-TEST] Clone failed, nothing was tested. ({c_res.stderr})")
+        return {"success": False, "error": "Could not clone the template database", "output": c_res.stderr}
+    print(f"[FAST-TEST] Snapshot ready in {round(time.perf_counter() - t_clone, 2)}s!")
 
     # 3. Run test on clean clone
     cmd = [
@@ -196,8 +210,7 @@ conn.close()
     duration = round(time.perf_counter() - t0, 2)
 
     # 4. Cleanup ephemeral database (Drop DB)
-    if ephemeral_db != "test_db":
-        drop_sql = f"""
+    drop_sql = f"""
 import psycopg2
 try:
     conn = {CONNECT}
@@ -210,7 +223,7 @@ try:
 except:
     pass
 """
-        subprocess.run([python_exe, "-c", drop_sql], capture_output=True, text=True, env=env)
+    subprocess.run([python_exe, "-c", drop_sql], capture_output=True, text=True, env=env)
 
     out = test_res.stdout + "\n" + test_res.stderr
     success, failures = judge_run(test_res.returncode, out)
@@ -219,7 +232,7 @@ except:
         "success": success,
         "duration": duration,
         "output": out,
-        "failures": "\n".join(failures)
+        "failures": failures,
     }
 
 
